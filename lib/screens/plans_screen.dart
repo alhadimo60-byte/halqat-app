@@ -39,7 +39,12 @@ class StudyPlansScreen extends StatelessWidget {
               itemBuilder: (context, index) {
                 final p = plans[index];
                 return Card(
-                  margin: const EdgeInsets.only(bottom: 12),
+                  margin: const EdgeInsets.only(bottom: 14),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(
@@ -48,29 +53,96 @@ class StudyPlansScreen extends StatelessWidget {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Expanded(
-                              child: Text(p.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFECFDF5),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(Icons.calendar_month_rounded,
+                                  color: Color(0xFF047857), size: 20),
                             ),
-                            Chip(label: Text(p.status), backgroundColor: Colors.green[100]),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(p.title,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16)),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFD1FAE5),
+                                borderRadius: BorderRadius.circular(8),
+                                border:
+                                    Border.all(color: const Color(0xFFA7F3D0)),
+                              ),
+                              child: Text(
+                                p.status,
+                                style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF065F46)),
+                              ),
+                            ),
                             if (isAdmin) ...[
                               IconButton(
-                                icon: const Icon(Icons.edit_outlined, size: 20, color: Color(0xFF047857)),
+                                icon: const Icon(Icons.edit_outlined,
+                                    size: 19, color: Color(0xFF047857)),
                                 tooltip: 'تعديل الخطة',
-                                onPressed: () => _showEditPlanDialog(context, p),
+                                constraints: const BoxConstraints(),
+                                padding: const EdgeInsets.all(6),
+                                onPressed: () =>
+                                    _showEditPlanDialog(context, p),
                               ),
                               IconButton(
-                                icon: const Icon(Icons.delete_outline, size: 20, color: Colors.red),
+                                icon: const Icon(Icons.delete_outline,
+                                    size: 19, color: Colors.red),
                                 tooltip: 'حذف الخطة',
-                                onPressed: () => _confirmDeletePlan(context, p),
+                                constraints: const BoxConstraints(),
+                                padding: const EdgeInsets.all(6),
+                                onPressed: () =>
+                                    _confirmDeletePlan(context, p),
                               ),
                             ],
                           ],
                         ),
-                        Text('المدة: ${p.durationWeeks} أسبوعاً | الفئة: ${p.circleCategory}'),
-                        const Divider(),
-                        Text('• مستهدف الحفظ: ${p.weeklyMemorization}'),
-                        Text('• مستهدف المراجعة: ${p.weeklyRevision}'),
-                        Text('• التركيز التجويدي: ${p.educationalFocus}'),
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text('المدة: ${p.durationWeeks} أسبوعاً',
+                                  style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF047857))),
+                              Text('الفئة المستهدفة: ${p.circleCategory}',
+                                  style: TextStyle(
+                                      color: Colors.grey[700],
+                                      fontSize: 11.5)),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text('• مستهدف الحفظ: ${p.weeklyMemorization}',
+                            style: const TextStyle(fontSize: 12)),
+                        const SizedBox(height: 3),
+                        Text('• مستهدف المراجعة: ${p.weeklyRevision}',
+                            style: const TextStyle(fontSize: 12)),
+                        const SizedBox(height: 3),
+                        Text('• التركيز التجويدي: ${p.educationalFocus}',
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey[800],
+                                fontWeight: FontWeight.w600)),
                       ],
                     ),
                   ),

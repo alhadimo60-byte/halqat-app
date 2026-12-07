@@ -39,7 +39,12 @@ class CurriculaScreen extends StatelessWidget {
               itemBuilder: (context, index) {
                 final c = curricula[index];
                 return Card(
-                  margin: const EdgeInsets.only(bottom: 12),
+                  margin: const EdgeInsets.only(bottom: 14),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(
@@ -48,30 +53,110 @@ class CurriculaScreen extends StatelessWidget {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Expanded(
-                              child: Text(c.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFECFDF5),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(Icons.menu_book_rounded,
+                                  color: Color(0xFF047857), size: 20),
                             ),
-                            Chip(label: Text(c.category)),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(c.title,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16)),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF3C7),
+                                borderRadius: BorderRadius.circular(8),
+                                border:
+                                    Border.all(color: const Color(0xFFFDE68A)),
+                              ),
+                              child: Text(
+                                c.category,
+                                style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF92400E)),
+                              ),
+                            ),
                             if (isAdmin) ...[
                               IconButton(
-                                icon: const Icon(Icons.edit_outlined, size: 20, color: Color(0xFF047857)),
+                                icon: const Icon(Icons.edit_outlined,
+                                    size: 19, color: Color(0xFF047857)),
                                 tooltip: 'تعديل المنهج',
-                                onPressed: () => _showEditCurriculumDialog(context, c),
+                                constraints: const BoxConstraints(),
+                                padding: const EdgeInsets.all(6),
+                                onPressed: () =>
+                                    _showEditCurriculumDialog(context, c),
                               ),
                               IconButton(
-                                icon: const Icon(Icons.delete_outline, size: 20, color: Colors.red),
+                                icon: const Icon(Icons.delete_outline,
+                                    size: 19, color: Colors.red),
                                 tooltip: 'حذف المنهج',
-                                onPressed: () => _confirmDeleteCurriculum(context, c),
+                                constraints: const BoxConstraints(),
+                                padding: const EdgeInsets.all(6),
+                                onPressed: () =>
+                                    _confirmDeleteCurriculum(context, c),
                               ),
                             ],
                           ],
                         ),
-                        Text('المؤلف: ${c.author} • عدد الدروس: ${c.totalLessons}', style: TextStyle(color: Colors.grey[700])),
-                        Text('المستوى المستهدف: ${c.targetLevel}', style: TextStyle(color: Colors.grey[600], fontSize: 12)),
-                        const SizedBox(height: 6),
-                        Text(c.summary),
-                        const Divider(),
-                        Text('المحاور: ${c.keyTopics}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text('المؤلف: ${c.author}',
+                                  style: const TextStyle(fontSize: 12)),
+                              Text('الدروس: ${c.totalLessons}',
+                                  style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF047857))),
+                              Text('المستوى: ${c.targetLevel}',
+                                  style: TextStyle(
+                                      color: Colors.grey[700],
+                                      fontSize: 11.5)),
+                            ],
+                          ),
+                        ),
+                        if (c.summary.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(c.summary,
+                              style: TextStyle(
+                                  color: Colors.grey[800], fontSize: 12.5)),
+                        ],
+                        if (c.keyTopics.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Icon(Icons.label_important_outline,
+                                  size: 14, color: Color(0xFF047857)),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Text('المحاور: ${c.keyTopics}',
+                                    style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: Colors.grey[700],
+                                        fontWeight: FontWeight.w600)),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),

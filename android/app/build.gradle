@@ -29,6 +29,7 @@ if (flutterVersionName == null) {
 android {
     namespace "com.example.halqat_app"
     compileSdkVersion flutter.compileSdkVersion
+    buildToolsVersion "35.0.1"
     ndkVersion flutter.ndkVersion
 
     compileOptions {

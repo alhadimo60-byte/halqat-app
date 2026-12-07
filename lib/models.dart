@@ -1,6 +1,7 @@
 enum UserRole {
   admin,
   user,
+  parent,
 }
 
 class UserModel {
@@ -10,6 +11,7 @@ class UserModel {
   final String displayName;
   final UserRole role;
   final String phone;
+  final String studentCode; // رقم القيد أو أرقام القيود المرتبطة بولي الأمر
   final String createdAt;
   final bool isActive;
 
@@ -20,6 +22,7 @@ class UserModel {
     required this.displayName,
     required this.role,
     this.phone = '',
+    this.studentCode = '',
     String? createdAt,
     this.isActive = true,
   }) : createdAt = createdAt ?? '2026-03-01';
@@ -30,6 +33,7 @@ class UserModel {
     String? displayName,
     UserRole? role,
     String? phone,
+    String? studentCode,
     String? createdAt,
     bool? isActive,
   }) {
@@ -40,6 +44,7 @@ class UserModel {
       displayName: displayName ?? this.displayName,
       role: role ?? this.role,
       phone: phone ?? this.phone,
+      studentCode: studentCode ?? this.studentCode,
       createdAt: createdAt ?? this.createdAt,
       isActive: isActive ?? this.isActive,
     );
@@ -53,19 +58,26 @@ class UserModel {
       'displayName': displayName,
       'role': role.name,
       'phone': phone,
+      'studentCode': studentCode,
       'createdAt': createdAt,
       'isActive': isActive,
     };
   }
 
   factory UserModel.fromMap(Map<String, dynamic> map) {
+    final roleStr = map['role']?.toString();
+    final role = roleStr == 'admin'
+        ? UserRole.admin
+        : (roleStr == 'parent' ? UserRole.parent : UserRole.user);
+
     return UserModel(
       id: map['id']?.toString() ?? '',
       username: map['username']?.toString() ?? '',
       password: map['password']?.toString() ?? '',
       displayName: map['displayName']?.toString() ?? '',
-      role: map['role'] == 'admin' ? UserRole.admin : UserRole.user,
+      role: role,
       phone: map['phone']?.toString() ?? '',
+      studentCode: map['studentCode']?.toString() ?? '',
       createdAt: map['createdAt']?.toString() ?? '2026-03-01',
       isActive: map['isActive'] as bool? ?? true,
     );
@@ -279,6 +291,51 @@ class StudyPlanModel {
   }
 }
 
+class MonthlyEvaluation {
+  final String id;
+  final int studentId;
+  final String month; // مفتاح الشهر، مثال: "1448-04"
+  final String monthName; // اسم الشهر الهجري، مثال: "ربيع الآخر 1448هـ"
+  final double dawahScore; // من 10
+  final double behaviorScore; // من 10
+  final String notes;
+  final String evaluatedAt;
+
+  MonthlyEvaluation({
+    required this.id,
+    required this.studentId,
+    required this.month,
+    required this.monthName,
+    required this.dawahScore,
+    required this.behaviorScore,
+    this.notes = '',
+    String? evaluatedAt,
+  }) : evaluatedAt = evaluatedAt ?? '';
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'studentId': studentId,
+        'month': month,
+        'monthName': monthName,
+        'dawahScore': dawahScore,
+        'behaviorScore': behaviorScore,
+        'notes': notes,
+        'evaluatedAt': evaluatedAt,
+      };
+
+  factory MonthlyEvaluation.fromMap(Map<String, dynamic> map) =>
+      MonthlyEvaluation(
+        id: map['id']?.toString() ?? '',
+        studentId: (map['studentId'] as num?)?.toInt() ?? 0,
+        month: map['month']?.toString() ?? '',
+        monthName: map['monthName']?.toString() ?? '',
+        dawahScore: (map['dawahScore'] as num?)?.toDouble() ?? 10.0,
+        behaviorScore: (map['behaviorScore'] as num?)?.toDouble() ?? 10.0,
+        notes: map['notes']?.toString() ?? '',
+        evaluatedAt: map['evaluatedAt']?.toString() ?? '',
+      );
+}
+
 class StudentModel {
   final int id;
   final String name;
@@ -291,6 +348,9 @@ class StudentModel {
   final String studentPhone;
   final String enrollmentDate;
   final int memorizedParts;
+  final double dawahScore; // التقييم الافتراضي أو الأحدث
+  final double behaviorScore; // التقييم الافتراضي أو الأحدث
+  final List<MonthlyEvaluation> monthlyEvaluations; // سجل التقييمات الشهرية
   final String notes;
 
   StudentModel({
@@ -305,8 +365,55 @@ class StudentModel {
     this.studentPhone = '',
     required this.enrollmentDate,
     required this.memorizedParts,
+    this.dawahScore = 10.0,
+    this.behaviorScore = 10.0,
+    this.monthlyEvaluations = const [],
     this.notes = '',
   });
+
+  MonthlyEvaluation? get latestEvaluation =>
+      monthlyEvaluations.isNotEmpty ? monthlyEvaluations.last : null;
+
+  double get effectiveDawahScore =>
+      latestEvaluation?.dawahScore ?? dawahScore;
+
+  double get effectiveBehaviorScore =>
+      latestEvaluation?.behaviorScore ?? behaviorScore;
+
+  MonthlyEvaluation? getEvaluationForMonth(String monthKey) {
+    try {
+      return monthlyEvaluations.firstWhere((e) => e.month == monthKey);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  double get semesterAverageDawah {
+    if (monthlyEvaluations.isEmpty) return dawahScore;
+    final sum =
+        monthlyEvaluations.fold<double>(0.0, (acc, e) => acc + e.dawahScore);
+    return double.parse((sum / monthlyEvaluations.length).toStringAsFixed(1));
+  }
+
+  double get semesterAverageBehavior {
+    if (monthlyEvaluations.isEmpty) return behaviorScore;
+    final sum = monthlyEvaluations.fold<double>(
+        0.0, (acc, e) => acc + e.behaviorScore);
+    return double.parse((sum / monthlyEvaluations.length).toStringAsFixed(1));
+  }
+
+  double get semesterOverallAverage {
+    final avg = (semesterAverageDawah + semesterAverageBehavior) / 2;
+    return double.parse(avg.toStringAsFixed(1));
+  }
+
+  String get semesterRating {
+    final avg = semesterOverallAverage;
+    if (avg >= 9.0) return 'ممتاز';
+    if (avg >= 8.0) return 'جيد جداً';
+    if (avg >= 6.5) return 'جيد';
+    return 'مقبول';
+  }
 
   StudentModel copyWith({
     String? name,
@@ -319,6 +426,9 @@ class StudentModel {
     String? studentPhone,
     String? enrollmentDate,
     int? memorizedParts,
+    double? dawahScore,
+    double? behaviorScore,
+    List<MonthlyEvaluation>? monthlyEvaluations,
     String? notes,
   }) {
     return StudentModel(
@@ -333,6 +443,9 @@ class StudentModel {
       studentPhone: studentPhone ?? this.studentPhone,
       enrollmentDate: enrollmentDate ?? this.enrollmentDate,
       memorizedParts: memorizedParts ?? this.memorizedParts,
+      dawahScore: dawahScore ?? this.dawahScore,
+      behaviorScore: behaviorScore ?? this.behaviorScore,
+      monthlyEvaluations: monthlyEvaluations ?? this.monthlyEvaluations,
       notes: notes ?? this.notes,
     );
   }
@@ -350,6 +463,10 @@ class StudentModel {
       'studentPhone': studentPhone,
       'enrollmentDate': enrollmentDate,
       'memorizedParts': memorizedParts,
+      'dawahScore': dawahScore,
+      'behaviorScore': behaviorScore,
+      'monthlyEvaluations':
+          monthlyEvaluations.map((e) => e.toMap()).toList(),
       'notes': notes,
     };
   }
@@ -367,6 +484,13 @@ class StudentModel {
       studentPhone: map['studentPhone']?.toString() ?? '',
       enrollmentDate: map['enrollmentDate']?.toString() ?? '',
       memorizedParts: (map['memorizedParts'] as num?)?.toInt() ?? 0,
+      dawahScore: (map['dawahScore'] as num?)?.toDouble() ?? 10.0,
+      behaviorScore: (map['behaviorScore'] as num?)?.toDouble() ?? 10.0,
+      monthlyEvaluations: (map['monthlyEvaluations'] as List?)
+              ?.map((item) =>
+                  MonthlyEvaluation.fromMap(Map<String, dynamic>.from(item as Map)))
+              .toList() ??
+          [],
       notes: map['notes']?.toString() ?? '',
     );
   }
@@ -377,6 +501,7 @@ class AttendanceModel {
   final int studentId;
   final int circleId;
   final String date;
+  final String session; // 'المغرب' أو 'العشاء'
   final String status;
   final String notes;
 
@@ -385,16 +510,22 @@ class AttendanceModel {
     required this.studentId,
     required this.circleId,
     required this.date,
+    this.session = 'المغرب',
     required this.status,
     this.notes = '',
   });
 
-  AttendanceModel copyWith({String? status, String? notes}) {
+  AttendanceModel copyWith({
+    String? session,
+    String? status,
+    String? notes,
+  }) {
     return AttendanceModel(
       id: id,
       studentId: studentId,
       circleId: circleId,
       date: date,
+      session: session ?? this.session,
       status: status ?? this.status,
       notes: notes ?? this.notes,
     );
@@ -406,6 +537,7 @@ class AttendanceModel {
       'studentId': studentId,
       'circleId': circleId,
       'date': date,
+      'session': session,
       'status': status,
       'notes': notes,
     };
@@ -417,6 +549,7 @@ class AttendanceModel {
       studentId: (map['studentId'] as num?)?.toInt() ?? 0,
       circleId: (map['circleId'] as num?)?.toInt() ?? 0,
       date: map['date']?.toString() ?? '',
+      session: map['session']?.toString() ?? 'المغرب',
       status: map['status']?.toString() ?? 'حاضر',
       notes: map['notes']?.toString() ?? '',
     );

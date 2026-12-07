@@ -45,9 +45,19 @@ class StorageService {
   final Map<String, int> _dataRevisions = {};
   final Map<String, Future<void>> _writeQueues = {};
 
-  bool get isCloudEnabled => _cloudflareApiBaseUrl.trim().isNotEmpty;
+  bool get isCloudEnabled => _cloudflareApiBaseUrl.trim().isNotEmpty || kIsWeb;
 
-  Uri _apiUri(String path) => Uri.parse(_cloudflareApiBaseUrl).resolve(path);
+  Uri _apiUri(String path) {
+    String base = _cloudflareApiBaseUrl.trim();
+    if (base.isEmpty && kIsWeb) {
+      base = Uri.base.origin;
+    }
+    if (!base.endsWith('/')) {
+      base = '$base/';
+    }
+    final normalizedPath = path.startsWith('/') ? path.substring(1) : path;
+    return Uri.parse(base).resolve(normalizedPath);
+  }
 
   String _cloudDataKey(String storageKey) {
     final cloudKey = _cloudDataKeys[storageKey];
@@ -200,14 +210,26 @@ class StorageService {
       '/api/auth/login',
       body: {'username': username, 'password': password},
     );
-    return _userFromAuthResponse(decoded, 'تسجيل الدخول');
+    if (decoded is! Map || decoded['user'] is! Map) {
+      throw const StorageException('استجابة تسجيل الدخول من الخادم غير صالحة');
+    }
+    if (!kIsWeb) {
+      final token = decoded['token'];
+      if (token is! String || token.isEmpty) {
+        throw const StorageException('لم يرسل الخادم رمز الجلسة الآمن للتطبيق');
+      }
+      await _secureStorage.write(key: _keyCloudSession, value: token);
+    }
+    return UserModel.fromMap(
+      Map<String, dynamic>.from(decoded['user'] as Map),
+    );
   }
 
   Future<UserModel> registerCloud({
     required String username,
     required String password,
     required String displayName,
-    required String phone,
+    String? phone,
   }) async {
     final decoded = await _apiRequest(
       'POST',
@@ -216,21 +238,16 @@ class StorageService {
         'username': username,
         'password': password,
         'displayName': displayName,
-        'phone': phone,
+        'phone': phone ?? '',
       },
     );
-    return _userFromAuthResponse(decoded, 'إنشاء الحساب');
-  }
-
-  Future<UserModel> _userFromAuthResponse(
-      dynamic decoded, String action) async {
     if (decoded is! Map || decoded['user'] is! Map) {
-      throw StorageException('استجابة $action من الخادم غير صالحة');
+      throw const StorageException('استجابة إنشاء الحساب من الخادم غير صالحة');
     }
     if (!kIsWeb) {
       final token = decoded['token'];
       if (token is! String || token.isEmpty) {
-        throw StorageException('لم يرسل الخادم رمز الجلسة الآمن بعد $action');
+        throw const StorageException('لم يرسل الخادم رمز الجلسة الآمن للتطبيق');
       }
       await _secureStorage.write(key: _keyCloudSession, value: token);
     }
@@ -304,6 +321,24 @@ class StorageService {
 
   Future<void> saveGrades(List<GradeModel> grades) =>
       _saveList(_keyGrades, grades, (grade) => grade.toMap());
+
+  Future<Map<String, dynamic>> getStorageStats() async {
+    if (!isCloudEnabled) return {};
+    final res = await _apiRequest('GET', '/api/admin/storage-stats');
+    if (res is Map<String, dynamic>) {
+      return res;
+    }
+    return {};
+  }
+
+  Future<Map<String, dynamic>> cleanStorage(Map<String, dynamic> options) async {
+    if (!isCloudEnabled) return {};
+    final res = await _apiRequest('POST', '/api/admin/clean-storage', body: options);
+    if (res is Map<String, dynamic>) {
+      return res;
+    }
+    return {};
+  }
 
   Future<String?> loadCurrentUserId() async {
     final prefs = await SharedPreferences.getInstance();

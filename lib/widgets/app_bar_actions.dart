@@ -3,7 +3,7 @@ import 'package:provider/provider.dart';
 import '../app_provider.dart';
 
 import '../screens/users_management_screen.dart';
-import 'developer_logo.dart';
+
 
 class UserAppBarActions extends StatelessWidget {
   const UserAppBarActions({super.key});
@@ -51,8 +51,7 @@ class UserAppBarActions extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const DeveloperLogo(onDarkBackground: true, compact: true),
-        const SizedBox(width: 6),
+
         // Admin Management Icon
         if (isAdmin) ...[
           IconButton(

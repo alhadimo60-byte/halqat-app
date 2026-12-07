@@ -23,6 +23,7 @@ const seedData = {
     { id: 3, name: 'طالب تجريبي', studentCode: 'STD-301', circleId: 3, circleName: 'حلقة أبي الحسنين', age: 11, educationalLevel: 'المرحلة الابتدائية', guardianPhone: '0544556677', studentPhone: '', enrollmentDate: '2025-09-10', memorizedParts: 4, notes: '' },
   ],
   attendance: [],
+  monthly_evaluations: [],
   grades: [
     { id: 1, studentId: 1, testTitle: 'اختبار جزء الذاريات', category: 'حفظ جديد', score: 98, maxScore: 100, date: '2026-03-10', notes: 'ممتاز جداً مع ترتيل متقن' },
   ],
@@ -88,6 +89,7 @@ function publicUser(row) {
     displayName: row.display_name,
     role: row.role,
     phone: row.phone,
+    studentCode: row.student_code || '',
     createdAt: row.created_at,
     isActive: row.is_active === 1,
   };
@@ -119,7 +121,7 @@ async function createInitialAdmin(db, env) {
     !username ||
     !/^[a-z0-9._-]{3,32}$/.test(username) ||
     !password ||
-    password.length < 12
+    password.length < 9
   ) {
     throw new Error('INITIAL_ADMIN_SECRET_MISSING');
   }
@@ -129,8 +131,8 @@ async function createInitialAdmin(db, env) {
   const today = new Date().toISOString().slice(0, 10);
   await db.prepare(
     `INSERT OR IGNORE INTO users
-      (id, username, password_salt, password_hash, display_name, role, phone, created_at, is_active)
-     VALUES (?, ?, ?, ?, ?, 'admin', '', ?, 1)`,
+      (id, username, password_salt, password_hash, display_name, role, phone, student_code, created_at, is_active)
+     VALUES (?, ?, ?, ?, ?, 'admin', '', '', ?, 1)`,
   ).bind(
     crypto.randomUUID(),
     username,
@@ -214,21 +216,24 @@ async function saveUsers(db, users, currentUser) {
   for (const item of users) {
     if (!item || typeof item !== 'object') return failure('بيانات مستخدم غير صالحة', 400);
     const id = String(item.id ?? '').trim();
-    const username = String(item.username ?? '').trim().toLowerCase();
+    const rawUsername = String(item.username ?? '').trim();
+    const username = rawUsername.toLowerCase();
     const displayName = String(item.displayName ?? '').trim();
-    const role = item.role === 'admin' ? 'admin' : item.role === 'user' ? 'user' : '';
+    const role = item.role === 'admin' ? 'admin' : (item.role === 'parent' ? 'parent' : 'user');
+    const studentCode = String(item.studentCode ?? '').trim();
     const password = String(item.password ?? '');
-    if (
-      !id ||
-      !/^[a-z0-9._-]{3,32}$/.test(username) ||
-      !displayName ||
-      !role
-    ) {
-      return failure('بيانات مستخدم غير مكتملة', 400);
+    if (!id) {
+      return failure('معرف المستخدم مفقود', 400);
     }
-    if (usernames.has(username)) return failure('اسم المستخدم مكرر', 409);
+    if (!/^[a-z0-9._\u0600-\u06FF-]{3,32}$/i.test(username)) {
+      return failure(`اسم المستخدم "${rawUsername}" غير صالح (يجب أن يكون من 3 إلى 32 حرفاً أو رقماً)`, 400);
+    }
+    if (!displayName) {
+      return failure(`الاسم الكامل مطلوب للمستخدم: ${rawUsername}`, 400);
+    }
+    if (usernames.has(username)) return failure(`اسم المستخدم مكرر: ${rawUsername}`, 409);
     usernames.add(username);
-    normalized.push({ ...item, id, username, displayName, role, password });
+    normalized.push({ ...item, id, username, displayName, role, studentCode, password });
   }
 
   const existingResult = await db.prepare('SELECT id, password_hash FROM users').all();
@@ -246,8 +251,8 @@ async function saveUsers(db, users, currentUser) {
     let salt = '';
     let passwordHash = '';
     if (user.password) {
-      if (user.password.length < 12) {
-        return failure('كلمة مرور المستخدم يجب أن تكون 12 خانة على الأقل', 400);
+      if (user.password.length < 9) {
+        return failure(`كلمة مرور المستخدم "${user.displayName}" يجب أن تكون 9 خانات على الأقل`, 400);
       }
       const saltBytes = randomBytes(16);
       salt = encodeBase64(saltBytes);
@@ -258,8 +263,8 @@ async function saveUsers(db, users, currentUser) {
 
     statements.push(db.prepare(
       `INSERT INTO users
-        (id, username, password_salt, password_hash, display_name, role, phone, created_at, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, username, password_salt, password_hash, display_name, role, phone, student_code, created_at, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          username = excluded.username,
          password_salt = CASE WHEN excluded.password_hash = '' THEN users.password_salt ELSE excluded.password_salt END,
@@ -267,6 +272,7 @@ async function saveUsers(db, users, currentUser) {
          display_name = excluded.display_name,
          role = excluded.role,
          phone = excluded.phone,
+         student_code = excluded.student_code,
          is_active = excluded.is_active`,
     ).bind(
       user.id,
@@ -276,6 +282,7 @@ async function saveUsers(db, users, currentUser) {
       user.displayName,
       user.role,
       String(user.phone ?? ''),
+      String(user.studentCode ?? ''),
       String(user.createdAt ?? new Date().toISOString().slice(0, 10)),
       user.isActive === false ? 0 : 1,
     ));
@@ -306,6 +313,19 @@ async function saveUsers(db, users, currentUser) {
   return jsonResponse({ ok: true });
 }
 
+async function getD1DatabaseSizeBytes(db) {
+  try {
+    const pageCountRow = await db.prepare('PRAGMA page_count').first();
+    const pageSizeRow = await db.prepare('PRAGMA page_size').first();
+    const pageCount = Number(pageCountRow?.page_count ?? 0);
+    const pageSize = Number(pageSizeRow?.page_size ?? 4096);
+    if (pageCount > 0) {
+      return pageCount * pageSize;
+    }
+  } catch (_) {}
+  return 0;
+}
+
 async function handleApi(request, env) {
   const db = env.DB;
   const url = new URL(request.url);
@@ -318,86 +338,7 @@ async function handleApi(request, env) {
   await seedAppData(db);
 
   if (path === '/api/auth/register' && method === 'POST') {
-    const ipAddress = `register:${request.headers.get('CF-Connecting-IP') ?? 'unknown'}`;
-    if (!(await loginAllowed(db, ipAddress))) {
-      return failure('محاولات كثيرة لإنشاء الحسابات؛ انتظر دقيقة ثم حاول مجددًا', 429);
-    }
-    await recordLoginFailure(db, ipAddress);
-    await createInitialAdmin(db, env);
-
-    let body;
-    try {
-      body = await request.json();
-    } catch {
-      return failure('بيانات إنشاء الحساب غير صالحة', 400);
-    }
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      return failure('بيانات إنشاء الحساب غير صالحة', 400);
-    }
-
-    const username = String(body.username ?? '').trim().toLowerCase();
-    const password = String(body.password ?? '');
-    const displayName = String(body.displayName ?? '').trim();
-    const phone = String(body.phone ?? '').trim();
-    if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
-      return failure('اسم المستخدم يجب أن يكون من 3 إلى 32 حرفًا إنجليزيًا صغيرًا أو رقمًا أو . _ -', 400);
-    }
-    if (password.length < 12 || password.length > 128) {
-      return failure('كلمة المرور يجب أن تكون من 12 إلى 128 خانة', 400);
-    }
-    if (!displayName || displayName.length > 100) {
-      return failure('الاسم الكامل مطلوب ولا يجب أن يتجاوز 100 حرف', 400);
-    }
-    if (phone.length > 32) {
-      return failure('رقم الهاتف لا يجب أن يتجاوز 32 حرفًا', 400);
-    }
-
-    const salt = randomBytes(16);
-    const id = crypto.randomUUID();
-    const today = new Date().toISOString().slice(0, 10);
-    try {
-      await db.prepare(
-        `INSERT INTO users
-          (id, username, password_salt, password_hash, display_name, role, phone, created_at, is_active)
-         VALUES (?, ?, ?, ?, ?, 'user', ?, ?, 1)`,
-      ).bind(
-        id,
-        username,
-        encodeBase64(salt),
-        await hashPassword(password, salt),
-        displayName,
-        phone,
-        today,
-      ).run();
-    } catch (error) {
-      if (error instanceof Error && error.message.includes('UNIQUE constraint failed')) {
-        return failure('اسم المستخدم مستخدم بالفعل؛ اختر اسمًا آخر', 409);
-      }
-      throw error;
-    }
-
-    const token = await createSession(db, id);
-    const responseBody = {
-      user: publicUser({
-        id,
-        username,
-        display_name: displayName,
-        role: 'user',
-        phone,
-        created_at: today,
-        is_active: 1,
-      }),
-    };
-    if (request.headers.get('X-App-Platform') === 'native') {
-      responseBody.token = token;
-    }
-    return jsonResponse(
-      responseBody,
-      201,
-      {
-        'Set-Cookie': `halqat_session=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${sessionLifetimeSeconds}`,
-      },
-    );
+    return failure('إنشاء الحسابات متاح حصرياً من قِبل مدير النظام عبر لوحة الإدارة', 403);
   }
 
   if (path === '/api/auth/login' && method === 'POST') {
@@ -486,7 +427,103 @@ async function handleApi(request, env) {
     return saveUsers(db, users, user);
   }
 
-  const dataMatch = /^\/api\/data\/([a-z]+)$/.exec(path);
+  if (path === '/api/admin/storage-stats' && method === 'GET') {
+    if (user.role !== 'admin') return failure('هذه العملية تتطلب صلاحية المدير', 403);
+    const dbSizeBytes = await getD1DatabaseSizeBytes(db);
+    const loginAttemptsCount = Number((await db.prepare('SELECT COUNT(*) as count FROM login_attempts').first())?.count ?? 0);
+    const sessionsCount = Number((await db.prepare('SELECT COUNT(*) as count FROM sessions').first())?.count ?? 0);
+    const usersCount = Number((await db.prepare('SELECT COUNT(*) as count FROM users').first())?.count ?? 0);
+
+    const getLen = async (key) => {
+      const row = await db.prepare('SELECT value FROM app_data WHERE data_key = ?').bind(key).first();
+      if (!row) return 0;
+      try { return JSON.parse(row.value).length; } catch (_) { return 0; }
+    };
+
+    return jsonResponse({
+      dbSizeBytes,
+      dbSizeFormatted: (dbSizeBytes / 1024).toFixed(1) + ' KB',
+      loginAttemptsCount,
+      sessionsCount,
+      attendanceCount: await getLen('attendance'),
+      evaluationsCount: await getLen('monthly_evaluations'),
+      studentsCount: await getLen('students'),
+      circlesCount: await getLen('circles'),
+      usersCount,
+    });
+  }
+
+  if (path === '/api/admin/clean-storage' && method === 'POST') {
+    if (user.role !== 'admin') return failure('هذه العملية تتطلب صلاحية المدير', 403);
+    let body = {};
+    try {
+      body = await request.json();
+    } catch (_) {}
+
+    const { clearLoginAttempts, clearExpiredSessions, clearAllSessions, clearOldAttendanceDays, clearAllAttendance } = body || {};
+    const initialSizeBytes = await getD1DatabaseSizeBytes(db);
+
+    let deletedLoginAttempts = 0;
+    let deletedSessions = 0;
+    let deletedAttendance = 0;
+
+    if (clearLoginAttempts) {
+      const info = await db.prepare('DELETE FROM login_attempts').run();
+      deletedLoginAttempts = Number(info.meta?.changes ?? 0);
+    }
+
+    if (clearAllSessions) {
+      const info = await db.prepare('DELETE FROM sessions WHERE user_id != ?').bind(user.id).run();
+      deletedSessions = Number(info.meta?.changes ?? 0);
+    } else if (clearExpiredSessions) {
+      const now = Math.floor(Date.now() / 1000);
+      const info = await db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now).run();
+      deletedSessions = Number(info.meta?.changes ?? 0);
+    }
+
+    if (clearAllAttendance) {
+      const attRow = await db.prepare("SELECT value FROM app_data WHERE data_key = 'attendance'").first();
+      if (attRow) {
+        try {
+          deletedAttendance = JSON.parse(attRow.value || '[]').length;
+        } catch (_) {}
+        await db.prepare("UPDATE app_data SET value = '[]', revision = revision + 1 WHERE data_key = 'attendance'").run();
+      }
+    } else if (clearOldAttendanceDays && Number.isInteger(clearOldAttendanceDays)) {
+      const cutoffDate = new Date();
+      cutoffDate.setDate(cutoffDate.getDate() - clearOldAttendanceDays);
+      const cutoffStr = cutoffDate.toISOString().split('T')[0];
+
+      const attRow = await db.prepare("SELECT value FROM app_data WHERE data_key = 'attendance'").first();
+      if (attRow) {
+        const list = JSON.parse(attRow.value || '[]');
+        const filtered = list.filter((item) => (item.date || '') >= cutoffStr);
+        deletedAttendance = list.length - filtered.length;
+        if (deletedAttendance > 0) {
+          await db.prepare("UPDATE app_data SET value = ?, revision = revision + 1 WHERE data_key = 'attendance'")
+            .bind(JSON.stringify(filtered))
+            .run();
+        }
+      }
+    }
+
+    const finalSizeBytes = await getD1DatabaseSizeBytes(db);
+    const freedBytes = Math.max(0, initialSizeBytes - finalSizeBytes);
+
+    return jsonResponse({
+      ok: true,
+      deletedLoginAttempts,
+      deletedSessions,
+      deletedAttendance,
+      beforeSizeBytes: initialSizeBytes,
+      afterSizeBytes: finalSizeBytes,
+      freedBytes,
+      freedFormatted: (freedBytes / 1024).toFixed(1) + ' KB',
+      newSizeFormatted: (finalSizeBytes / 1024).toFixed(1) + ' KB',
+    });
+  }
+
+  const dataMatch = /^\/api\/data\/([a-z_]+)$/.exec(path);
   if (dataMatch && allowedDataKeys.has(dataMatch[1])) {
     const key = dataMatch[1];
     if (method === 'GET') {
@@ -531,6 +568,33 @@ async function handleApi(request, env) {
   return failure('المسار غير موجود', 404);
 }
 
+function webDisabledPage() {
+  const html = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>حلقات القربات</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #f0fdf4; color: #064e3b; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; text-align: center; }
+    .card { background: #ffffff; border: 1px solid #bbf7d0; border-radius: 16px; padding: 32px 24px; max-width: 420px; box-shadow: 0 10px 25px rgba(4, 120, 87, 0.08); }
+    h1 { margin: 0 0 12px; font-size: 22px; color: #047857; }
+    p { margin: 0; font-size: 15px; line-height: 1.7; color: #374151; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>تطبيق حلقات القربات</h1>
+    <p>واجهة الويب متوقفة مؤقتاً.<br/>يرجى استخدام تطبيق الأندرويد للدخول وإدارة الحلقات.</p>
+  </div>
+</body>
+</html>`;
+  return new Response(html, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+}
+
 function addSecurityHeaders(response) {
   const headers = new Headers(response.headers);
   headers.set('X-Content-Type-Options', 'nosniff');
@@ -550,9 +614,17 @@ export default {
   async fetch(request, env) {
     try {
       const url = new URL(request.url);
+      if (url.pathname === '/health') {
+        return addSecurityHeaders(jsonResponse({
+          status: 'ok',
+          database: 'cloudflare-d1',
+          mode: 'app-only',
+          timestamp: new Date().toISOString(),
+        }));
+      }
       const response = url.pathname.startsWith('/api/')
         ? await handleApi(request, env)
-        : await env.ASSETS.fetch(request);
+        : webDisabledPage();
       return addSecurityHeaders(response);
     } catch (error) {
       console.error('Worker request failed', error);

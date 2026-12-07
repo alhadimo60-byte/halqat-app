@@ -39,9 +39,12 @@ class CirclesScreen extends StatelessWidget {
           final enrolled = provider.students.where((s) => s.circleId == circle.id).length;
 
           return Card(
-            margin: const EdgeInsets.only(bottom: 16),
-            elevation: 2,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            margin: const EdgeInsets.only(bottom: 14),
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: const BorderSide(color: Color(0xFFE2E8F0)),
+            ),
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
@@ -51,45 +54,159 @@ class CirclesScreen extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Expanded(
-                        child: Text(circle.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFECFDF5),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(Icons.groups_rounded,
+                                  color: Color(0xFF047857), size: 20),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                circle.name,
+                                style: const TextStyle(
+                                    fontSize: 16.5,
+                                    fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      Chip(
-                        label: Text(circle.category, style: const TextStyle(fontSize: 11)),
-                        backgroundColor: const Color(0xFFFEF3C7),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFFDE68A)),
+                        ),
+                        child: Text(
+                          circle.category,
+                          style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF92400E)),
+                        ),
                       ),
                       if (provider.isAdmin) ...[
                         IconButton(
-                          icon: const Icon(Icons.edit_outlined, size: 20, color: Color(0xFF047857)),
+                          icon: const Icon(Icons.edit_outlined,
+                              size: 19, color: Color(0xFF047857)),
                           tooltip: 'تعديل بيانات الحلقة',
-                          onPressed: () => _showEditCircleDialog(context, circle),
+                          constraints: const BoxConstraints(),
+                          padding: const EdgeInsets.all(6),
+                          onPressed: () =>
+                              _showEditCircleDialog(context, circle),
                         ),
                         IconButton(
-                          icon: const Icon(Icons.delete_outline, size: 20, color: Colors.red),
+                          icon: const Icon(Icons.delete_outline,
+                              size: 19, color: Colors.red),
                           tooltip: 'حذف الحلقة',
-                          onPressed: () => _confirmDeleteCircle(context, circle, enrolled),
+                          constraints: const BoxConstraints(),
+                          padding: const EdgeInsets.all(6),
+                          onPressed: () => _confirmDeleteCircle(
+                              context, circle, enrolled),
                         ),
                       ],
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  Text(circle.description, style: TextStyle(color: Colors.grey[700], fontSize: 13)),
-                  const Divider(height: 20),
-                  Text('المعلم المشرف: ${circle.teacherName}', style: const TextStyle(fontSize: 13)),
-                  Text('الموعد: ${circle.timing}', style: const TextStyle(fontSize: 13)),
-                  Text('المقر: ${circle.location}', style: const TextStyle(fontSize: 13)),
+                  if (circle.description.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(circle.description,
+                        style: TextStyle(
+                            color: Colors.grey[600], fontSize: 12.5)),
+                  ],
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.person_outline,
+                                size: 15, color: Colors.grey),
+                            const SizedBox(width: 6),
+                            Text('المعلم: ${circle.teacherName}',
+                                style: const TextStyle(fontSize: 12)),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            const Icon(Icons.access_time,
+                                size: 15, color: Colors.grey),
+                            const SizedBox(width: 6),
+                            Text('الموعد: ${circle.timing}',
+                                style: const TextStyle(fontSize: 12)),
+                            const Spacer(),
+                            const Icon(Icons.location_on_outlined,
+                                size: 15, color: Colors.grey),
+                            const SizedBox(width: 4),
+                            Text(circle.location,
+                                style: const TextStyle(fontSize: 12)),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('المسجلون: $enrolled من ${circle.maxCapacity}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                              'المسجلون: $enrolled من ${circle.maxCapacity}',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 12)),
+                          const SizedBox(height: 4),
+                          SizedBox(
+                            width: 120,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(4),
+                              child: LinearProgressIndicator(
+                                value: circle.maxCapacity > 0
+                                    ? (enrolled / circle.maxCapacity)
+                                        .clamp(0.0, 1.0)
+                                    : 0.0,
+                                backgroundColor: Colors.grey[200],
+                                valueColor: AlwaysStoppedAnimation<Color>(
+                                  enrolled >= circle.maxCapacity
+                                      ? Colors.amber[700]!
+                                      : const Color(0xFF047857),
+                                ),
+                                minHeight: 5,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                       ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF047857),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 8),
+                          visualDensity: VisualDensity.compact,
+                        ),
                         onPressed: () {
                           provider.setAttendanceCircle(circle.id);
                           provider.setTab(3);
                         },
-                        icon: const Icon(Icons.fact_check, size: 16),
-                        label: const Text('تحضير الحلقة'),
+                        icon: const Icon(Icons.fact_check, size: 15),
+                        label: const Text('تحضير الحلقة',
+                            style: TextStyle(fontSize: 12)),
                       ),
                     ],
                   ),

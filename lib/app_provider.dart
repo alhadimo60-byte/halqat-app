@@ -1,5 +1,8 @@
+import 'dart:convert';
+import 'package:share_plus/share_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:hijri/hijri_calendar.dart';
 import 'models.dart';
 import 'services/storage_service.dart';
 
@@ -46,7 +49,7 @@ class AppProvider with ChangeNotifier {
       _circles.clear();
       _circles.addAll(savedCircles);
       if (_circles.isNotEmpty) {
-        _selectedAttendanceCircleId = _circles.first.id;
+        _selectedAttendanceCircleId = 0; // جميع الحلقات معاً افتراضياً
       }
     } else {
       await _storage.saveCircles(_circles);
@@ -129,7 +132,7 @@ class AppProvider with ChangeNotifier {
         ..clear()
         ..addAll(savedCircles);
       if (_circles.isNotEmpty) {
-        _selectedAttendanceCircleId = _circles.first.id;
+        _selectedAttendanceCircleId = 0; // جميع الحلقات معاً افتراضياً
       }
     }
     final savedCurricula = await _storage.loadCurricula();
@@ -228,6 +231,7 @@ class AppProvider with ChangeNotifier {
   UserModel? get currentUser => _currentUser;
   bool get isAuthenticated => _currentUser != null;
   bool get isAdmin => _currentUser?.role == UserRole.admin;
+  bool get isParent => _currentUser?.role == UserRole.parent;
 
   String? _loginError;
   String? get loginError => _loginError;
@@ -241,7 +245,7 @@ class AppProvider with ChangeNotifier {
       try {
         _currentUser = await _storage.loginCloud(trimmedUser, trimmedPass);
         await _loadCloudState();
-        _currentTab = 0;
+        _currentTab = isParent ? 4 : 0;
         notifyListeners();
         return true;
       } on StorageException catch (error) {
@@ -276,6 +280,7 @@ class AppProvider with ChangeNotifier {
         return false;
       }
       _currentUser = found;
+      _currentTab = isParent ? 4 : 0;
       await _storage.saveCurrentUserId(_currentUser?.id);
       notifyListeners();
       return true;
@@ -308,53 +313,38 @@ class AppProvider with ChangeNotifier {
     required String displayName,
     String phone = '',
   }) async {
-    if (_storage.isCloudEnabled) {
-      final trimmedUser = username.trim().toLowerCase();
-      final trimmedPassword = password.trim();
-      final trimmedName = displayName.trim();
-      final trimmedPhone = phone.trim();
-      if (!RegExp(r'^[a-z0-9._-]{3,32}$').hasMatch(trimmedUser)) {
-        return 'اسم المستخدم يجب أن يكون من 3 إلى 32 حرفًا إنجليزيًا صغيرًا أو رقمًا أو . _ -';
-      }
-      if (trimmedPassword.length < 12 || trimmedPassword.length > 128) {
-        return 'كلمة المرور يجب أن تكون من 12 إلى 128 خانة';
-      }
-      if (trimmedName.isEmpty || trimmedName.length > 100) {
-        return 'الاسم الكامل مطلوب ولا يجب أن يتجاوز 100 حرف';
-      }
-      if (trimmedPhone.length > 32) {
-        return 'رقم الهاتف لا يجب أن يتجاوز 32 حرفًا';
-      }
-      try {
-        _currentUser = await _storage.registerCloud(
-          username: trimmedUser,
-          password: trimmedPassword,
-          displayName: trimmedName,
-          phone: trimmedPhone,
-        );
-        await _loadCloudState();
-        _currentTab = 0;
-        _loginError = null;
-        notifyListeners();
-        return null;
-      } on StorageException catch (error) {
-        _currentUser = null;
-        return error.message;
-      } catch (error) {
-        _currentUser = null;
-        return 'تعذر إنشاء الحساب: $error';
-      }
-    }
-
     final trimmedUser = username.trim().toLowerCase();
     if (trimmedUser.length < 3) {
       return 'اسم المستخدم يجب أن يكون 3 أحرف على الأقل';
     }
-    if (password.trim().length < 4) {
-      return 'كلمة المرور يجب أن تكون 4 خانات على الأقل';
+    if (password.trim().length < 9) {
+      return 'كلمة المرور يجب أن تكون 9 خانات على الأقل';
     }
     if (displayName.trim().isEmpty) {
       return 'يرجى كتابة الاسم الكامل';
+    }
+
+    if (_storage.isCloudEnabled) {
+      try {
+        _currentUser = await _storage.registerCloud(
+          username: trimmedUser,
+          password: password.trim(),
+          displayName: displayName.trim(),
+          phone: phone.trim(),
+        );
+        _loginError = null;
+        await _loadCloudState();
+        notifyListeners();
+        return null;
+      } on StorageException catch (error) {
+        _loginError = error.message;
+        notifyListeners();
+        return error.message;
+      } catch (error) {
+        _loginError = 'تعذر الاتصال بالخادم: ';
+        notifyListeners();
+        return 'تعذر الاتصال بالخادم: ';
+      }
     }
 
     final exists = _users.any((u) => u.username.toLowerCase() == trimmedUser);
@@ -381,27 +371,43 @@ class AppProvider with ChangeNotifier {
     return null;
   }
 
-  void adminCreateUser(UserModel user) {
+  Future<void> adminCreateUser(UserModel user) async {
     if (!isAdmin) return;
     _users.add(user);
-    _persist(_storage.saveUsers(_users));
     notifyListeners();
+    try {
+      await _storage.saveUsers(_users);
+    } catch (e) {
+      _users.removeWhere((u) => u.id == user.id);
+      notifyListeners();
+      rethrow;
+    }
   }
 
-  void updateUser(UserModel user) {
+  Future<void> updateUser(UserModel user) async {
     if (!isAdmin) return;
     final index = _users.indexWhere((u) => u.id == user.id);
     if (index >= 0) {
+      final oldUser = _users[index];
       _users[index] = user;
       if (_currentUser?.id == user.id) {
         _currentUser = user;
       }
-      _persist(_storage.saveUsers(_users));
       notifyListeners();
+      try {
+        await _storage.saveUsers(_users);
+      } catch (e) {
+        _users[index] = oldUser;
+        if (_currentUser?.id == user.id) {
+          _currentUser = oldUser;
+        }
+        notifyListeners();
+        rethrow;
+      }
     }
   }
 
-  void toggleUserRole(String userId) {
+  Future<void> toggleUserRole(String userId) async {
     if (!isAdmin) return;
     final index = _users.indexWhere((u) => u.id == userId);
     if (index >= 0) {
@@ -412,28 +418,53 @@ class AppProvider with ChangeNotifier {
       if (_currentUser?.id == userId) {
         _currentUser = _users[index];
       }
-      _persist(_storage.saveUsers(_users));
       notifyListeners();
+      try {
+        await _storage.saveUsers(_users);
+      } catch (e) {
+        _users[index] = old;
+        if (_currentUser?.id == userId) {
+          _currentUser = old;
+        }
+        notifyListeners();
+        rethrow;
+      }
     }
   }
 
-  void toggleUserStatus(String userId) {
+  Future<void> toggleUserStatus(String userId) async {
     if (!isAdmin) return;
     final index = _users.indexWhere((u) => u.id == userId);
     if (index >= 0) {
       final old = _users[index];
       _users[index] = old.copyWith(isActive: !old.isActive);
-      _persist(_storage.saveUsers(_users));
       notifyListeners();
+      try {
+        await _storage.saveUsers(_users);
+      } catch (e) {
+        _users[index] = old;
+        notifyListeners();
+        rethrow;
+      }
     }
   }
 
-  void deleteUser(String userId) {
+  Future<void> deleteUser(String userId) async {
     if (!isAdmin) return;
     if (_currentUser?.id == userId) return;
-    _users.removeWhere((u) => u.id == userId);
-    _persist(_storage.saveUsers(_users));
-    notifyListeners();
+    final index = _users.indexWhere((u) => u.id == userId);
+    if (index >= 0) {
+      final removed = _users[index];
+      _users.removeAt(index);
+      notifyListeners();
+      try {
+        await _storage.saveUsers(_users);
+      } catch (e) {
+        _users.insert(index, removed);
+        notifyListeners();
+        rethrow;
+      }
+    }
   }
 
   Future<void> logout() async {
@@ -569,13 +600,59 @@ class AppProvider with ChangeNotifier {
       notes: "",
     ),
   ];
-  List<StudentModel> get students => _students;
+  List<StudentModel> get students {
+    if (isParent) {
+      final rawCodes = _currentUser?.studentCode ?? '';
+      final codes = rawCodes
+          .split(',')
+          .map((c) => c.trim().toLowerCase())
+          .where((c) => c.isNotEmpty)
+          .toSet();
+      if (codes.isEmpty) return const [];
+      return _students
+          .where((s) => codes.contains(s.studentCode.trim().toLowerCase()))
+          .toList();
+    }
+    return _students;
+  }
+
+  List<StudentModel> get allStudents => _students;
 
   final List<AttendanceModel> _attendance = [];
-  int _selectedAttendanceCircleId = 1;
+  List<AttendanceModel> get attendance => _attendance;
+  int _selectedAttendanceCircleId = 0;
   int get selectedAttendanceCircleId => _selectedAttendanceCircleId;
 
   DateTime _attendanceDate = DateTime.now();
+  DateTime get attendanceDate => _attendanceDate;
+
+  String _selectedSession = 'المغرب';
+  String get selectedSession => _selectedSession;
+
+  void setSelectedSession(String session) {
+    _selectedSession = session;
+    notifyListeners();
+  }
+
+  static const Map<int, String> arabicDayNames = {
+    DateTime.saturday: 'السبت',
+    DateTime.sunday: 'الأحد',
+    DateTime.monday: 'الاثنين',
+    DateTime.tuesday: 'الثلاثاء',
+    DateTime.wednesday: 'الأربعاء',
+    DateTime.thursday: 'الخميس',
+    DateTime.friday: 'الجمعة',
+  };
+
+  String get currentDayName => arabicDayNames[_attendanceDate.weekday] ?? '';
+
+  String get attendanceHijriDateString {
+    HijriCalendar.setLocal('ar');
+    final h = HijriCalendar.fromDate(_attendanceDate);
+    return '${h.hDay} ${h.longMonthName} ${h.hYear}هـ';
+  }
+
+  String get attendanceFullDisplayDate => '$currentDayName - $attendanceHijriDateString';
   String get attendanceDateString =>
       DateFormat('yyyy-MM-dd').format(_attendanceDate);
 
@@ -727,10 +804,10 @@ class AppProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  AttendanceModel getOrCreateAttendance(int studentId, int circleId) {
+  AttendanceModel getOrCreateAttendance(int studentId, int circleId, {String? session}) {
     final dateStr = attendanceDateString;
     final existing = _attendance.firstWhere(
-      (a) => a.studentId == studentId && a.date == dateStr,
+      (a) => a.studentId == studentId && a.date == dateStr && a.session == (session ?? _selectedSession),
       orElse: () => AttendanceModel(
         id: DateTime.now().millisecondsSinceEpoch + studentId,
         studentId: studentId,
@@ -745,19 +822,30 @@ class AppProvider with ChangeNotifier {
     return existing;
   }
 
-  void updateAttendanceStatus(int studentId, String status) {
+  void updateAttendanceStatus(int studentId, String status, {String? session, int? circleId}) {
     if (!isAdmin) return;
     final dateStr = attendanceDateString;
     final index = _attendance
-        .indexWhere((a) => a.studentId == studentId && a.date == dateStr);
+        .indexWhere((a) =>
+            a.studentId == studentId &&
+            a.date == dateStr &&
+            a.session == (session ?? _selectedSession));
     if (index >= 0) {
       _attendance[index] = _attendance[index].copyWith(status: status);
     } else {
       _attendance.add(AttendanceModel(
         id: DateTime.now().millisecondsSinceEpoch,
         studentId: studentId,
-        circleId: _selectedAttendanceCircleId,
+        circleId: circleId ??
+            (_students
+                .cast<StudentModel?>()
+                .firstWhere((s) => s?.id == studentId, orElse: () => null)
+                ?.circleId ??
+                (_selectedAttendanceCircleId == 0
+                    ? (_circles.isNotEmpty ? _circles.first.id : 1)
+                    : _selectedAttendanceCircleId)),
         date: dateStr,
+        session: session ?? _selectedSession,
         status: status,
       ));
     }
@@ -765,11 +853,14 @@ class AppProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  void updateAttendanceNote(int studentId, String note) {
+  void updateAttendanceNote(int studentId, String note, {String? session}) {
     if (!isAdmin) return;
     final dateStr = attendanceDateString;
     final index = _attendance
-        .indexWhere((a) => a.studentId == studentId && a.date == dateStr);
+        .indexWhere((a) =>
+            a.studentId == studentId &&
+            a.date == dateStr &&
+            a.session == (session ?? _selectedSession));
     if (index >= 0) {
       _attendance[index] = _attendance[index].copyWith(notes: note);
       _persist(_storage.saveAttendance(_attendance));
@@ -777,7 +868,112 @@ class AppProvider with ChangeNotifier {
     }
   }
 
-  void markAllPresent() {
+  void markAllPresent({String? session}) {
+    if (!isAdmin) return;
+    final targetSession = session ?? _selectedSession;
+    final dateStr = attendanceDateString;
+    final circleStudents = _selectedAttendanceCircleId == 0
+        ? _students
+        : _students.where((s) => s.circleId == _selectedAttendanceCircleId);
+    for (var s in circleStudents) {
+      final index = _attendance.indexWhere((a) =>
+          a.studentId == s.id &&
+          a.date == dateStr &&
+          a.session == targetSession);
+      if (index >= 0) {
+        _attendance[index] = _attendance[index].copyWith(status: 'حاضر');
+      } else {
+        _attendance.add(AttendanceModel(
+          id: DateTime.now().millisecondsSinceEpoch + s.id,
+          studentId: s.id,
+          circleId: s.circleId,
+          date: dateStr,
+          session: targetSession,
+          status: 'حاضر',
+        ));
+      }
+    }
+    _persist(_storage.saveAttendance(_attendance));
+    notifyListeners();
+  }
+
+  void updateStudentEvaluation(
+    int studentId, {
+    double? dawahScore,
+    double? behaviorScore,
+  }) {
+    if (!isAdmin) return;
+    final index = _students.indexWhere((s) => s.id == studentId);
+    if (index >= 0) {
+      _students[index] = _students[index].copyWith(
+        dawahScore: dawahScore ?? _students[index].dawahScore,
+        behaviorScore: behaviorScore ?? _students[index].behaviorScore,
+      );
+      _persist(_storage.saveStudents(_students));
+      notifyListeners();
+    }
+  }
+
+  void setStudentMonthlyEvaluation({
+    required int studentId,
+    required String month,
+    required String monthName,
+    required double dawahScore,
+    required double behaviorScore,
+    String notes = '',
+  }) {
+    if (!isAdmin) return;
+    final index = _students.indexWhere((s) => s.id == studentId);
+    if (index >= 0) {
+      final student = _students[index];
+      final evals = List<MonthlyEvaluation>.from(student.monthlyEvaluations);
+      final existingIndex = evals.indexWhere((e) => e.month == month);
+      final newEval = MonthlyEvaluation(
+        id: existingIndex >= 0
+            ? evals[existingIndex].id
+            : DateTime.now().millisecondsSinceEpoch.toString(),
+        studentId: studentId,
+        month: month,
+        monthName: monthName,
+        dawahScore: dawahScore,
+        behaviorScore: behaviorScore,
+        notes: notes,
+        evaluatedAt: DateFormat('yyyy-MM-dd').format(DateTime.now()),
+      );
+      if (existingIndex >= 0) {
+        evals[existingIndex] = newEval;
+      } else {
+        evals.add(newEval);
+      }
+      _students[index] = student.copyWith(
+        monthlyEvaluations: evals,
+        dawahScore: dawahScore,
+        behaviorScore: behaviorScore,
+      );
+      _persist(_storage.saveStudents(_students));
+      notifyListeners();
+    }
+  }
+
+  void deleteStudentMonthlyEvaluation(int studentId, String month) {
+    if (!isAdmin) return;
+    final index = _students.indexWhere((s) => s.id == studentId);
+    if (index >= 0) {
+      final student = _students[index];
+      final evals =
+          student.monthlyEvaluations.where((e) => e.month != month).toList();
+      final latest = evals.isNotEmpty ? evals.last : null;
+      _students[index] = student.copyWith(
+        monthlyEvaluations: evals,
+        dawahScore: latest?.dawahScore ?? 10.0,
+        behaviorScore: latest?.behaviorScore ?? 10.0,
+      );
+      _persist(_storage.saveStudents(_students));
+      notifyListeners();
+    }
+  }
+
+  /*
     if (!isAdmin) return;
     final dateStr = attendanceDateString;
     final circleStudents =
@@ -801,6 +997,8 @@ class AppProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  */
+
   void addGrade(GradeModel grade) {
     if (!isAdmin) return;
     _grades.add(grade);
@@ -823,5 +1021,220 @@ class AppProvider with ChangeNotifier {
     _grades.removeWhere((g) => g.id == gradeId);
     _persist(_storage.saveGrades(_grades));
     notifyListeners();
+  }
+
+  // ─── Storage Management & Backup ───────────────────────────────────────────
+
+  Future<Map<String, dynamic>> getStorageStats() async {
+    try {
+      return await _storage.getStorageStats();
+    } catch (e) {
+      debugPrint('Error getting storage stats: $e');
+      return {};
+    }
+  }
+
+  Future<Map<String, dynamic>> cleanStorage(Map<String, dynamic> options) async {
+    try {
+      final res = await _storage.cleanStorage(options);
+      if (options['clearAllAttendance'] == true) {
+        _attendance.clear();
+        await _storage.saveAttendance(_attendance);
+        notifyListeners();
+      } else if (options['clearOldAttendanceDays'] != null) {
+        final days = options['clearOldAttendanceDays'] as int;
+        final cutoff = DateTime.now().subtract(Duration(days: days));
+        final cutoffStr = DateFormat('yyyy-MM-dd').format(cutoff);
+        _attendance.removeWhere((a) => a.date.compareTo(cutoffStr) < 0);
+        await _storage.saveAttendance(_attendance);
+        notifyListeners();
+      }
+      return res;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  Future<void> exportFullBackupToExcel(BuildContext context) async {
+    final buffer = StringBuffer();
+    buffer.write('''<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+ <Styles>
+  <Style ss:ID="Default" ss:Name="Normal">
+   <Alignment ss:Vertical="Center"/>
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Color="#000000"/>
+  </Style>
+  <Style ss:ID="HeaderStyle">
+   <Font ss:FontName="Calibri" ss:Bold="1" ss:Color="#FFFFFF" ss:Size="11"/>
+   <Interior ss:Color="#047857" ss:Pattern="Solid"/>
+   <Alignment ss:Horizontal="Center" ss:Vertical="Center"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#065F46"/>
+   </Borders>
+  </Style>
+  <Style ss:ID="DataStyle">
+   <Alignment ss:Horizontal="Right" ss:Vertical="Center"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+   </Borders>
+  </Style>
+ </Styles>''');
+
+    String xmlEscape(dynamic v) {
+      if (v == null) return '';
+      return v.toString()
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+          .replaceAll("'", '&apos;');
+    }
+
+    String xmlRow(List<dynamic> cells, {bool isHeader = false}) {
+      final style = isHeader ? 'ss:StyleID="HeaderStyle"' : 'ss:StyleID="DataStyle"';
+      final cellsXml = cells.map((cell) {
+        final type = (cell is num) ? 'Number' : 'String';
+        final val = xmlEscape(cell);
+        return '<Cell><Data ss:Type="' + type + '">' + val + '</Data></Cell>';
+      }).join('');
+      return '<Row ' + style + '>' + cellsXml + '</Row>\n';
+    }
+
+    // Sheet 1: الطلاب
+    buffer.write('\n <Worksheet ss:Name="الطلاب" ss:RightToLeft="1"><Table>\n');
+    buffer.write(xmlRow(['المعرف', 'رقم القيد', 'اسم الطالب', 'كود الباركود', 'كود QR', 'الحلقة', 'هاتف ولي الأمر', 'هاتف الطالب', 'العمر', 'المرحلة الدراسية', 'الأجزاء المحفوظة', 'ملاحظات'], isHeader: true));
+    for (var s in _students) {
+      buffer.write(xmlRow([
+        s.id,
+        s.studentCode,
+        s.name,
+        s.studentCode,
+        s.studentCode,
+        s.circleName,
+        s.guardianPhone,
+        s.studentPhone,
+        s.age,
+        s.educationalLevel,
+        s.memorizedParts,
+        s.notes,
+      ]));
+    }
+    buffer.write('</Table></Worksheet>\n');
+
+    // Sheet 2: الحلقات
+    buffer.write('\n <Worksheet ss:Name="الحلقات" ss:RightToLeft="1"><Table>\n');
+    buffer.write(xmlRow(['المعرف', 'اسم الحلقة', 'المعلم المسؤول', 'التوقيت', 'المقر / المصلى', 'السعة القصوى', 'الوصف'], isHeader: true));
+    for (var c in _circles) {
+      buffer.write(xmlRow([
+        c.id,
+        c.name,
+        c.teacherName,
+        c.timing,
+        c.location,
+        c.maxCapacity,
+        c.description,
+      ]));
+    }
+    buffer.write('</Table></Worksheet>\n');
+
+    // Sheet 3: المستخدمين
+    buffer.write('\n <Worksheet ss:Name="المستخدمين" ss:RightToLeft="1"><Table>\n');
+    buffer.write(xmlRow(['المعرف', 'اسم المستخدم', 'الاسم الظاهر', 'نوع الحساب / الدور', 'رقم القيد المرتبط'], isHeader: true));
+    for (var u in _users) {
+      final roleText = u.role == UserRole.admin ? 'مدير نظام' : (u.role == UserRole.parent ? 'ولي أمر' : 'معلم');
+      buffer.write(xmlRow([
+        u.id,
+        u.username,
+        u.displayName,
+        roleText,
+        u.studentCode,
+      ]));
+    }
+    buffer.write('</Table></Worksheet>\n');
+
+    // Sheet 4: سجلات التحضير
+    buffer.write('\n <Worksheet ss:Name="سجلات_التحضير" ss:RightToLeft="1"><Table>\n');
+    buffer.write(xmlRow(['المعرف', 'التاريخ الميلادي', 'التاريخ الهجري', 'الفترة', 'رقم قيد الطالب', 'اسم الطالب', 'الحلقة', 'الحالة', 'ملاحظات'], isHeader: true));
+    final studentMap = {for (var s in _students) s.id: s};
+    final circleMap = {for (var c in _circles) c.id: c.name};
+    for (var a in _attendance) {
+      final s = studentMap[a.studentId];
+      final sessionText = a.session == 'isha' ? 'حلقة العشاء' : 'حلقة المغرب';
+      final circleName = s?.circleName ?? circleMap[a.circleId] ?? '';
+      String hijriStr = '';
+      try {
+        final dt = DateTime.tryParse(a.date);
+        if (dt != null) {
+          final h = HijriCalendar.fromDate(dt);
+          hijriStr = '${h.hYear}/${h.hMonth}/${h.hDay}';
+        }
+      } catch (_) {}
+      buffer.write(xmlRow([
+        a.id,
+        a.date,
+        hijriStr,
+        sessionText,
+        s?.studentCode ?? '',
+        s?.name ?? '',
+        circleName,
+        a.status,
+        a.notes,
+      ]));
+    }
+    buffer.write('</Table></Worksheet>\n');
+
+    // Sheet 5: التقييمات الشهرية
+    buffer.write('\n <Worksheet ss:Name="التقييمات_الشهرية" ss:RightToLeft="1"><Table>\n');
+    buffer.write(xmlRow(['رقم قيد الطالب', 'اسم الطالب', 'الحلقة', 'الشهر الهجري', 'درجة الدعوة (من 10)', 'درجة السلوك (من 10)', 'المعدل الشهري', 'التقدير', 'ملاحظات'], isHeader: true));
+    for (var s in _students) {
+      for (var e in s.monthlyEvaluations) {
+        final avg = ((e.dawahScore + e.behaviorScore) / 2).toStringAsFixed(1);
+        final rating = double.parse(avg) >= 9 ? 'ممتاز' : (double.parse(avg) >= 8 ? 'جيد جداً' : (double.parse(avg) >= 7 ? 'جيد' : 'مقبول'));
+        buffer.write(xmlRow([
+          s.studentCode,
+          s.name,
+          s.circleName,
+          e.month,
+          e.dawahScore,
+          e.behaviorScore,
+          avg,
+          rating,
+          e.notes,
+        ]));
+      }
+    }
+    buffer.write('</Table></Worksheet>\n');
+
+    // Sheet 6: المناهج والخطط
+    buffer.write('\n <Worksheet ss:Name="المناهج_والخطط" ss:RightToLeft="1"><Table>\n');
+    buffer.write(xmlRow(['النوع', 'العنوان', 'التصنيف / الفئة', 'المؤلف / المعلم', 'عدد الدروس / الأسابيع', 'التركيز التربوي', 'الحالة'], isHeader: true));
+    for (var m in _curricula) {
+      buffer.write(xmlRow(['منهج دراسي', m.title, m.category, m.author, m.totalLessons, m.targetLevel, 'معتمد']));
+    }
+    for (var p in _studyPlans) {
+      buffer.write(xmlRow(['خطة حفظ', p.title, p.circleCategory, '', p.durationWeeks, p.educationalFocus, p.status]));
+    }
+    buffer.write('</Table></Worksheet>\n');
+
+    buffer.write('</Workbook>');
+
+    final bytes = utf8.encode(buffer.toString());
+    final dateStr = DateFormat('yyyy_MM_dd').format(DateTime.now());
+    final fileName = 'halqat_full_backup_$dateStr.xls';
+
+    await Share.shareXFiles(
+      [
+        XFile.fromData(
+          bytes,
+          name: fileName,
+          mimeType: 'application/vnd.ms-excel',
+        ),
+      ],
+      text: 'نسخة احتياطية شاملة لقاعدة بيانات منظومة حلقات القرآن الكريم',
+    );
   }
 }
